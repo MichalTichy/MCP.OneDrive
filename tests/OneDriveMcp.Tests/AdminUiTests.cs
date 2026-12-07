@@ -145,3 +145,22 @@ public sealed class AdminUiTests
         Assert.NotNull(host.Roots.Get());
     }
 }
+
+public sealed class MissingClientIdTests
+{
+    [Fact]
+    public async Task ServerRunsWithoutClientIdAndExplainsWhatIsMissing()
+    {
+        var options = new OneDriveOptions("k", "p", "", "consumers",
+            Path.Combine(Path.GetTempPath(), "onedrive-mcp-tests-" + Guid.NewGuid().ToString("N")), 1024, null, new Uri("http://127.0.0.1/"));
+        var tokens = new MsalTokenSource(options);
+
+        var state = await tokens.GetStateAsync();
+        await tokens.StartSignInAsync(CancellationToken.None);
+
+        Assert.False(state.Connected);
+        Assert.Contains("ONEDRIVE_CLIENT_ID is not configured", state.Error);
+        var error = await Assert.ThrowsAsync<DriveException>(() => tokens.GetAccessTokenAsync(CancellationToken.None));
+        Assert.Contains("ONEDRIVE_CLIENT_ID is not configured", error.Message);
+    }
+}

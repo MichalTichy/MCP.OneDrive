@@ -32,7 +32,7 @@ public sealed record OneDriveOptions(
         return new OneDriveOptions(
             apiKey,
             adminPassword,
-            Required(config, "ONEDRIVE_CLIENT_ID"),
+            config["ONEDRIVE_CLIENT_ID"]?.Trim() ?? "", // optional so the server can be deployed before the Entra app exists
             string.IsNullOrWhiteSpace(config["ONEDRIVE_TENANT"]) ? "consumers" : config["ONEDRIVE_TENANT"]!,
             config["ONEDRIVE_DATA_DIR"] ?? "/data",
             (long)(double.Parse(config["ONEDRIVE_MAX_FILE_MB"] ?? "25", CultureInfo.InvariantCulture) * 1024 * 1024),

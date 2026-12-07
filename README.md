@@ -74,7 +74,7 @@ same convention as File Storage MCP, the mail server and Teams MCP. `textContent
 | --- | --- | --- |
 | `ONEDRIVE_MCP_API_KEY` | *(required)* | Key for `/mcp`, sent by Gateway as `X-Api-Key`. |
 | `ONEDRIVE_ADMIN_PASSWORD` | *(required)* | Web UI password (HTTP Basic, any user name). Must differ from the API key. |
-| `ONEDRIVE_CLIENT_ID` | *(required)* | Entra application (client) ID. |
+| `ONEDRIVE_CLIENT_ID` | *(empty)* | Entra application (client) ID. Without it the server runs, but sign-in is disabled and the UI and tools report it as missing. |
 | `ONEDRIVE_TENANT` | `consumers` | Authority tenant; `consumers` for personal Microsoft accounts. |
 | `ONEDRIVE_DATA_DIR` | `/data` | Token cache (`token-cache.bin`) and chosen root (`root.json`). Treat as a secret. |
 | `ONEDRIVE_MAX_FILE_MB` | `25` | Maximum file size for reads and writes (matches Gateway's per-file transfer limit). |

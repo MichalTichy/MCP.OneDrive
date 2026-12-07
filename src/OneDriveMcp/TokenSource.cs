@@ -22,7 +22,10 @@ public interface IGraphTokenSource
 public sealed class MsalTokenSource : IGraphTokenSource
 {
     private readonly OneDriveOptions _options;
-    private readonly IPublicClientApplication _client;
+    private const string MissingClientId =
+        "ONEDRIVE_CLIENT_ID is not configured. Register an Entra app for personal Microsoft accounts (see the README) and set its client ID.";
+
+    private readonly IPublicClientApplication? _client;
     private readonly string _cachePath;
     private readonly SemaphoreSlim _cacheLock = new(1, 1);
     private readonly Lock _stateLock = new();
@@ -35,6 +38,7 @@ public sealed class MsalTokenSource : IGraphTokenSource
         _options = options;
         Directory.CreateDirectory(options.DataDirectory);
         _cachePath = Path.Combine(Path.GetFullPath(options.DataDirectory), "token-cache.bin");
+        if (string.IsNullOrWhiteSpace(options.ClientId)) return; // UI and tools report MissingClientId
         _client = PublicClientApplicationBuilder.Create(options.ClientId)
             .WithAuthority($"https://login.microsoftonline.com/{options.Tenant}")
             .Build();
@@ -43,6 +47,7 @@ public sealed class MsalTokenSource : IGraphTokenSource
 
     public async Task<string> GetAccessTokenAsync(CancellationToken cancellationToken)
     {
+        if (_client is null) throw new DriveException(MissingClientId, StatusCodes.Status503ServiceUnavailable);
         var account = (await _client.GetAccountsAsync()).FirstOrDefault()
             ?? throw new DriveException(
                 "No Microsoft account is connected. An administrator must sign in in the OneDrive MCP web UI.",
@@ -61,6 +66,7 @@ public sealed class MsalTokenSource : IGraphTokenSource
 
     public async Task<ConnectionState> GetStateAsync()
     {
+        if (_client is null) return new ConnectionState(false, null, null, MissingClientId);
         var account = (await _client.GetAccountsAsync()).FirstOrDefault();
         lock (_stateLock)
             return new ConnectionState(account is not null, account?.Username, _pendingPrompt, _lastError);
@@ -69,6 +75,7 @@ public sealed class MsalTokenSource : IGraphTokenSource
     /// <summary>Starts device-code sign-in in the background and waits until the code to show is known.</summary>
     public async Task StartSignInAsync(CancellationToken cancellationToken)
     {
+        if (_client is null) return;
         TaskCompletionSource promptReady;
         lock (_stateLock)
         {
@@ -88,7 +95,7 @@ public sealed class MsalTokenSource : IGraphTokenSource
     {
         try
         {
-            await _client.AcquireTokenWithDeviceCode(_options.Scopes, code =>
+            await _client!.AcquireTokenWithDeviceCode(_options.Scopes, code =>
             {
                 lock (_stateLock) _pendingPrompt = new DeviceCodePrompt(code.UserCode, code.VerificationUrl, code.ExpiresOn);
                 promptReady.TrySetResult();
@@ -109,8 +116,9 @@ public sealed class MsalTokenSource : IGraphTokenSource
 
     public async Task DisconnectAsync()
     {
-        foreach (var account in await _client.GetAccountsAsync())
-            await _client.RemoveAsync(account);
+        if (_client is not null)
+            foreach (var account in await _client.GetAccountsAsync())
+                await _client.RemoveAsync(account);
         await _cacheLock.WaitAsync();
         try { File.Delete(_cachePath); }
         finally { _cacheLock.Release(); }

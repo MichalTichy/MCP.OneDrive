@@ -74,7 +74,7 @@ public static class AdminUi
                 enter the code below and sign in with the personal Microsoft account that owns the OneDrive.
                 This page refreshes itself.</p><code class="code">{E(prompt.UserCode)}</code></div>
                 """);
-        if (state.Error is not null) html.Append($"""<p class="error">Sign-in failed: {E(state.Error)}</p>""");
+        if (state.Error is not null) html.Append($"""<p class="error">{E(state.Error)}</p>""");
         html.Append("""<div class="actions"><form method="post" action="connect"><button>""")
             .Append(state.Connected ? "Renew sign-in" : "Connect Microsoft account").Append("</button></form>");
         if (state.Connected)
