@@ -1,0 +1,37 @@
+# Runs OneDrive MCP next to Codex Gateway / Samwise.
+# 1. Copy .env.example to .env and fill in the secrets and the Entra client ID.
+# 2. docker compose up -d --build
+# 3. Open http://localhost:8091/, connect the Microsoft account and choose the root folder.
+name: onedrive-mcp
+
+services:
+  onedrive-mcp:
+    image: ${ONEDRIVE_MCP_IMAGE:-onedrive-mcp:latest}
+    build: .
+    restart: unless-stopped
+    environment:
+      ONEDRIVE_MCP_API_KEY: ${ONEDRIVE_MCP_API_KEY:?Set ONEDRIVE_MCP_API_KEY in .env}
+      ONEDRIVE_ADMIN_PASSWORD: ${ONEDRIVE_ADMIN_PASSWORD:?Set ONEDRIVE_ADMIN_PASSWORD in .env}
+      ONEDRIVE_CLIENT_ID: ${ONEDRIVE_CLIENT_ID:?Set ONEDRIVE_CLIENT_ID in .env}
+      ONEDRIVE_TENANT: ${ONEDRIVE_TENANT:-consumers}
+      # Origin of Codex Gateway's McpGateway:RunnerBaseUrl; enables agentFileUrl uploads.
+      ONEDRIVE_GATEWAY_URL: ${ONEDRIVE_GATEWAY_URL:-http://gateway:8080}
+      ONEDRIVE_MAX_FILE_MB: ${ONEDRIVE_MAX_FILE_MB:-25}
+    volumes:
+      # Holds the Microsoft refresh token and the chosen root folder: treat it as a secret.
+      - onedrive-data:/data
+    ports:
+      # Admin UI for people. Gateway uses the internal network instead. Bind to a LAN address if possible.
+      - "${ONEDRIVE_UI_BIND_ADDRESS:-0.0.0.0}:${ONEDRIVE_UI_PORT:-8091}:8080"
+    networks:
+      - gateway
+
+volumes:
+  onedrive-data:
+    name: ${ONEDRIVE_DATA_VOLUME:-mcp-onedrive-data}
+
+networks:
+  # Codex Gateway's private backend network (created by the Gateway compose project).
+  gateway:
+    external: true
+    name: ${GATEWAY_NETWORK:-codex-gateway-backend}
