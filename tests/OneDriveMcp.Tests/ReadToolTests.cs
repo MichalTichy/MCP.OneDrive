@@ -143,6 +143,21 @@ public sealed class ReadToolTests
     }
 
     [Fact]
+    public async Task SearchToleratesDifferentlyCasedIdsAndMissingParents()
+    {
+        await using var host = await TestHost.StartAsync();
+        await using var client = await host.CreateMcpClientAsync();
+        host.Graph.SearchIgnoresScope = true;
+        host.Graph.QuirkySearchResults = true;
+        host.Graph.Add(null, "notes orphan.md", "projects");
+        host.Graph.Add(null, "notes orphan outside.md", "private");
+
+        var results = await client.CallAsync("onedrive_search", new() { ["query"] = "notes" });
+
+        Assert.Equal(["notes.md", "Projects/notes orphan.md"], results.Paths().OrderBy(p => p.Length).ToArray());
+    }
+
+    [Fact]
     public async Task SearchCanBeLimitedToSubfolder()
     {
         await using var host = await TestHost.StartAsync();

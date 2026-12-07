@@ -49,12 +49,20 @@ public sealed record SearchResults(string Query, string Path, IReadOnlyList<Driv
 /// <item>Search results are re-checked by walking their parent chain up to the root; anything else is dropped.</item>
 /// </list>
 /// </summary>
-public sealed class ScopedDrive(GraphClient graph, RootStore roots, OneDriveOptions options)
+public sealed class ScopedDrive(GraphClient graph, RootStore roots, OneDriveOptions options, ILogger<ScopedDrive> logger)
 {
     private const int MaxListItems = 1000;
     private const int MaxAncestorDepth = 64;
 
-    private sealed record Scope(string DriveId, string RootId);
+    /// <summary><paramref name="RootId"/> is the stored ID; <paramref name="CanonicalRootId"/> is what Graph returns for it now.</summary>
+    private sealed record Scope(string DriveId, string RootId, string CanonicalRootId)
+    {
+        public bool IsRoot(string? id) => SameId(id, RootId) || SameId(id, CanonicalRootId);
+        public bool IsForeignDrive(string? driveId) => driveId is not null && !SameId(driveId, DriveId);
+    }
+
+    /// <summary>OneDrive personal IDs are not consistently cased across Graph responses.</summary>
+    private static bool SameId(string? a, string? b) => a is not null && b is not null && string.Equals(a, b, StringComparison.OrdinalIgnoreCase);
 
     public async Task<FolderListing> ListAsync(string? path, CancellationToken cancellationToken)
     {
@@ -95,11 +103,24 @@ public sealed class ScopedDrive(GraphClient graph, RootStore roots, OneDriveOpti
         var prefix = DrivePath.Join(segments);
         var ancestors = new Dictionary<string, GraphItem>();
         var results = new List<DriveEntry>();
-        foreach (var hit in hits)
+        foreach (var found in hits)
         {
-            if (hit.IsRemote || hit.Id == scope.RootId || (hit.DriveId is not null && hit.DriveId != scope.DriveId)) continue;
+            var hit = found;
+            if (hit.IsRemote || scope.IsRoot(hit.Id) || scope.IsForeignDrive(hit.DriveId))
+            {
+                logger.LogInformation("Search hit {Id} skipped: remote={Remote}, driveId={DriveId}", hit.Id, hit.IsRemote, hit.DriveId);
+                continue;
+            }
+            // Some search results carry an incomplete parentReference; the item itself has the full one.
+            if (hit.ParentId is null)
+                hit = await graph.TryGetItemAsync(GraphClient.ItemUrl(scope.DriveId, hit.Id), cancellationToken) ?? hit;
             var relative = await RelativePathAsync(scope, hit, ancestors, cancellationToken);
-            if (relative is null || (prefix.Length > 0 && !relative.StartsWith(prefix + "/", StringComparison.OrdinalIgnoreCase))) continue;
+            if (relative is null)
+            {
+                logger.LogInformation("Search hit {Id} (parent {ParentId}) dropped: not inside the root folder", hit.Id, hit.ParentId);
+                continue;
+            }
+            if (prefix.Length > 0 && !relative.StartsWith(prefix + "/", StringComparison.OrdinalIgnoreCase)) continue;
             if (results.Count == limit) { truncated = true; break; }
             results.Add(DriveEntry.From(hit, relative));
         }
@@ -179,7 +200,7 @@ public sealed class ScopedDrive(GraphClient graph, RootStore roots, OneDriveOpti
         if (item is null || !item.IsFolder)
             throw new DriveException("The configured root folder no longer exists. An administrator must choose a new one in the OneDrive MCP web UI.",
                 StatusCodes.Status503ServiceUnavailable);
-        return new Scope(root.DriveId, root.ItemId);
+        return new Scope(root.DriveId, root.ItemId, item.Id);
     }
 
     private async Task<(GraphItem Item, string[] Segments)> ResolveAsync(Scope scope, string? path, CancellationToken cancellationToken)
@@ -193,7 +214,7 @@ public sealed class ScopedDrive(GraphClient graph, RootStore roots, OneDriveOpti
 
     private static void EnsureInside(Scope scope, GraphItem item, string[] segments)
     {
-        if (item.IsRemote || (item.DriveId is not null && item.DriveId != scope.DriveId))
+        if (item.IsRemote || scope.IsForeignDrive(item.DriveId))
             throw new DriveException($"'{DrivePath.Join(segments)}' is a shortcut to content outside the root folder and cannot be used.",
                 StatusCodes.Status403Forbidden);
     }
@@ -240,7 +261,7 @@ public sealed class ScopedDrive(GraphClient graph, RootStore roots, OneDriveOpti
         var parentId = item.ParentId;
         for (var depth = 0; depth < MaxAncestorDepth && parentId is not null; depth++)
         {
-            if (parentId == scope.RootId)
+            if (scope.IsRoot(parentId))
             {
                 names.Reverse();
                 return DrivePath.Join(names);
@@ -252,7 +273,12 @@ public sealed class ScopedDrive(GraphClient graph, RootStore roots, OneDriveOpti
                 if (parent is null) return null;
                 cache[parentId] = parent;
             }
-            if (parent.IsRemote || (parent.DriveId is not null && parent.DriveId != scope.DriveId)) return null;
+            if (scope.IsRoot(parent.Id)) // the reference may use a different ID form than the stored root
+            {
+                names.Reverse();
+                return DrivePath.Join(names);
+            }
+            if (parent.IsRemote || scope.IsForeignDrive(parent.DriveId)) return null;
             names.Add(parent.Name);
             parentId = parent.ParentId;
         }

@@ -25,7 +25,7 @@ public sealed class FakeGraph : IAsyncDisposable
     public const string Token = "test-token";
 
     private readonly WebApplication _app;
-    private readonly Dictionary<string, FakeItem> _items = [];
+    private readonly Dictionary<string, FakeItem> _items = new(StringComparer.OrdinalIgnoreCase);
     private int _nextId;
 
     public sealed class FakeItem
@@ -56,6 +56,9 @@ public sealed class FakeGraph : IAsyncDisposable
 
     /// <summary>Simulates a Graph search that ignores the folder scope and returns matches from the whole drive.</summary>
     public bool SearchIgnoresScope { get; set; }
+
+    /// <summary>Search results use upper-cased drive/parent IDs and sometimes omit the parent, as real Graph responses may.</summary>
+    public bool QuirkySearchResults { get; set; }
 
     public int Requests { get; private set; }
 
@@ -152,7 +155,19 @@ public sealed class FakeGraph : IAsyncDisposable
         {
             var query = search.Groups[1].Value.Replace("''", "'");
             var scope = SearchIgnoresScope ? _items["root"] : item;
-            await Json(context, Collection(Descendants(scope).Where(found => found.Name.Contains(query, StringComparison.OrdinalIgnoreCase))));
+            var hits = Collection(Descendants(scope).Where(found => found.Name.Contains(query, StringComparison.OrdinalIgnoreCase)));
+            if (QuirkySearchResults)
+                foreach (var hit in hits["value"]!.AsArray().Select(node => node!.AsObject()))
+                {
+                    var parent = hit["parentReference"]!.AsObject();
+                    if (hit["name"]!.GetValue<string>().Contains("orphan")) hit.Remove("parentReference");
+                    else
+                    {
+                        parent["driveId"] = DriveId.ToUpperInvariant();
+                        parent["id"] = parent["id"]!.GetValue<string>().ToUpperInvariant();
+                    }
+                }
+            await Json(context, hits);
         }
         else await Error(context, 400, "invalidRequest", $"Unsupported {method} {rest}");
     }
